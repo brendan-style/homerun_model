@@ -9,10 +9,10 @@ Created on Thu Apr 23 15:37:19 2026
 """
 Written by Claude
 """
-import requests
-from datetime import date, timedelta
 
 def get_hourly_forecast(zip_code, days=7):
+    import requests
+    from datetime import date, timedelta
     geo = requests.get(f"https://api.zippopotam.us/us/{zip_code}").json()
     lat = geo["places"][0]["latitude"]
     lon = geo["places"][0]["longitude"]
@@ -50,52 +50,7 @@ print(f"  Code:   {result['weathercode']} (WMO weather code)")
 result['temperature_2m']
 result['relativehumidity_2m']
 #%% getting day or night for every game in sample
-""" ran once to get zip codes for individual games
-ids = pd.read_excel('HR_factors.xlsx',dtype={"zip": str,'year':str})[['Stadium','team','zip','year']].drop_duplicates().reset_index(drop=True)
-ids = ids.rename(columns={'team':'home'})
-archive = pd.read_csv('v2_ratings.csv')
-archive['year'] = archive['date'].str[:4]
-archive_id = archive.merge(ids,on=['home','year'],how='left').drop_duplicates()
-"""
 
-import pybaseball as bb
-import pandas as pd
-import re
-from datetime import datetime
-def parse_game_date(date_str, year):
-    cleaned = re.sub(r'\(\d\)', '', date_str)          # remove (1), (2)
-    cleaned = re.sub(r'(\d+)(st|nd|rd|th)', r'\1', cleaned)
-    cleaned = cleaned.split(', ', 1)[-1].strip()
-    return datetime.strptime(f"{cleaned} {year}", "%b %d %Y").strftime("%Y-%m-%d")
-
-archive = pd.read_csv('v2_ratings.csv')[['date','Stadium','zip']].drop_duplicates()
-archive['year'] = archive['date'].str[:4].astype(int)
-team_list=list(archive.Stadium.unique())
-year_list=list(archive['date'].str[:4].unique().astype(int))
-for year in year_list:
-    for team in team_list:
-        if team == 'AZ':
-            all_games = bb.schedule_and_record(year,'ARI')
-        elif team == 'ATH' and year < 2025:
-            all_games = bb.schedule_and_record(year,'OAK')
-        elif team == 'CWS':
-            all_games = bb.schedule_and_record(year,'CHW')
-        elif team == 'WSH':
-            all_games = bb.schedule_and_record(year,'WSN')
-        else:
-            all_games = bb.schedule_and_record(year,team)
-        all_games['Year'] = year
-        all_games['date_clean'] = all_games.apply(lambda row: parse_game_date(row['Date'], row['Year']), axis=1)
-        all_games = all_games.query('Home_Away == "Home"').reset_index(drop=True)
-        all_games = all_games[['Tm','D/N','date_clean']].rename(columns={'date_clean':'date','Tm':'Stadium'})
-        all_games['Stadium'] = team
-        subset = archive.query('Stadium == @team and year == @year')
-        subset = subset.merge(all_games,on=['Stadium','date'])
-        if team == team_list[0] and year == year_list[0]:
-            game_times = subset
-        else:
-            game_times = pd.concat([game_times,subset],ignore_index=True)
-game_times.to_csv('gametimes.csv',index=False)
 #%% using day/night infor to approximate temperature/humidity for any game
 """
 since I haven't found an easy way to get exact game start times using pybaseball,
@@ -106,48 +61,214 @@ Night - avg of 7pm-10pm
 
 """
 def get_historical_avg(zip_code, date_str, start_hour, end_hour):
+    import requests
     geo = requests.get(f"https://api.zippopotam.us/us/{zip_code}").json()
     lat = geo["places"][0]["latitude"]
     lon = geo["places"][0]["longitude"]
-    
     params = {
         "latitude": lat,
         "longitude": lon,
         "hourly": ["temperature_2m", "relativehumidity_2m"],
-        "temperature_unit": "fahrenheit",):
+        "temperature_unit": "fahrenheit",
         "timezone": "auto",
         "start_date": date_str,
-        "end_date": date_str
-    }
+        "end_date": date_str}
     data = requests.get("https://archive-api.open-meteo.com/v1/archive", params=params).json()["hourly"]
-    
     rows = [
         {key: data[key][i] for key in data if key != "time"}
         for i, ts in enumerate(data["time"])
-        if ts.startswith(date_str) and start_hour <= int(ts[11:13]) <= end_hour
-    ]
+        if ts.startswith(date_str) and start_hour <= int(ts[11:13]) <= end_hour]
     return {key: round(sum(r[key] for r in rows) / len(rows), 1) for key in rows[0]}
 
 import pandas as pd
 game_times = pd.read_csv('gametimes.csv')
-game_times = game_times.query('zip >0').reset_index(drop=True) # removing toronto
-domes = ['AZ','HOU','MIA','MIL','SEA','TB','TEX','TOR']
-for i in range(len(game_times)
+ids = pd.read_excel('HR_factors.xlsx')[['Stadium','zip','year']].drop_duplicates()
+game_times = game_times.merge(ids,on=['Stadium','year'])
+#game_times = game_times.query('zip >0').reset_index(drop=True) # removing toronto
+#domes = ['AZ','HOU','MIA','MIL','SEA','TB','TEX','TOR']
+#totals = pd.DataFrame()
+totals = pd.read_csv('temps.csv')
+for i in range(len(totals),len(game_times)):
     zc = game_times['zip'][i]
+    date = game_times['game_date'][i]
     if zc == 2215:
         zc = '02215'
+    if zc == 0: # toronto specific
+        if int(date[6:7]) > 4:
+            zc = '14174'
+            if game_times['D/N'][i] == 'D':
+                avgs = get_historical_avg(zc, date, 12, 16)
+            else:
+                avgs = get_historical_avg(zc, date, 19, 22)
+            if avgs['temperature_2m'] >= 57.0:
+                avgs = pd.DataFrame([avgs]).rename(columns={'temperature_2m':'temp','relativehumidity_2m':'rel_hum'})
+                avgs[['zip','game_date']] = zc,date
+                totals = pd.concat([totals,avgs],ignore_index=True)
+                totals.to_csv('temps.csv',index=False)
+                continue
+            else:
+                pass
+        else:
+            avgs['temp'] = 72
+            avgs['rel_hum'] = 45
+            avgs[['zip','game_date']] = game_times['zip'][i],date
+            #avgs = pd.DataFrame([avgs]).rename(columns={'temperature_2m':'temp','relativehumidity_2m':'rel_hum'})
+            totals = pd.concat([totals,avgs],ignore_index=True)
+            totals.to_csv('temps.csv',index=False)
+            continue
+    else:
+        pass
     if game_times['D/N'][i] == 'D':
         avgs = get_historical_avg(zc, date, 12, 16)
     else:
         avgs = get_historical_avg(zc, date, 19, 22)
     avgs = pd.DataFrame([avgs]).rename(columns={'temperature_2m':'temp','relativehumidity_2m':'rel_hum'})
-    if i == 0:
-        totals = avgs
+    avgs[['zip','game_date']] = zc,date
+    totals = pd.concat([totals,avgs],ignore_index=True)
+    totals.to_csv('temps.csv',index=False)
+    
+totals['zip'] = totals['zip'].astype(int)
+games = game_times.merge(totals,on=['zip','game_date'])
+games = games.drop_duplicates(subset=['zip','game_date'])
+game_times[['temp','rel_hum']] = totals[['temp','rel_hum']]
+#adjusting temps for domed games
+domes = ['TOR','HOU','MIL','SEA','MIA','AZ','TEX','TB']
+dome_th = {
+    'AZ':  {'temp': 77, 'humidity': 32.5},  # Chase Field
+    'HOU': {'temp': 73, 'humidity': 55},    # Daikin Park
+    'MIA': {'temp': 72, 'humidity': 55},    # loanDepot park
+    'MIL': {'temp': 'min(outdoor + 20, 62)', 'humidity': 45},  # American Family Field
+    'SEA': {'temp': 'outdoor', 'humidity': 45},  # T-Mobile Park
+    'TB':  {'temp': 72, 'humidity': 55},     # Tropicana Field
+    'TEX': {'temp': 73, 'humidity': 45},     # Globe Life Field
+    'TOR': {'temp': 70, 'humidity': 45}}
+game_times[['adj_temp','adj_hum']] = game_times[['temp','rel_hum']]
+for i in range(len(game_times)):
+    if game_times.Stadium[i] in domes:
+        if game_times.roof[i] == 'closed':
+            if game_times.Stadium[i] == 'MIL':
+                if game_times.temp[i] + 20 >= 62:
+                    game_times.adj_temp[i] = 62
+                    continue
+                else:
+                    game_times.adj_temp[i] = game_times.temp[i] + 20
+                    continue
+            elif game_times.Stadium[i] == 'SEA':
+                game_times.adj_hum[i] =  dome_th[game_times.Stadium[i]]['humidity']
+                continue
+            else:
+                pass
+            game_times.adj_temp[i] =  dome_th[game_times.Stadium[i]]['temp']
+            game_times.adj_hum[i] =  dome_th[game_times.Stadium[i]]['humidity']
+        else:
+            pass
     else:
-        totals = pd.concat([totals,avgs],ignore_index=True)
-
-game_times[['temp','rel_hum']] = totals
+         pass   
 game_times.to_csv('gametimes.csv',index=False)
+#%% potentially getting dome games?  # WRITTEN BY CLAUDE
+import requests
+import pandas as pd
+
+session = requests.Session()
+BASE = "https://statsapi.mlb.com/api"
+#games = pd.read_csv('gametimes.csv')
+# MLB team ids (same as the team_id column in your HR table)
+TEAM_ID = {
+    'ATH':133,'ATL':144,'AZ':109,'BAL':110,'BOS':111,'CHC':112,'CIN':113,'CLE':114,
+    'COL':115,'CWS':145,'DET':116,'HOU':117,'KC':118,'LAA':108,'LAD':119,'MIA':146,
+    'MIL':158,'MIN':142,'NYM':121,'NYY':147,'PHI':143,'PIT':134,'SD':135,'SEA':136,
+    'SF':137,'STL':138,'TB':139,'TEX':140,'TOR':141,'WSH':120,
+}
+RETRACTABLE = {'TOR','HOU','MIL','SEA','MIA','AZ','TEX'}   # roof status must be looked up
+FIXED_DOME  = {'TB'}                                       # Tropicana Field
+OUTDOOR_TB_YEARS = {2025}                                  # Rays played at Steinbrenner Field (open air)
+
+def roof_rule(stadium, year):
+    """'open' / 'closed' when the park decides it, 'check' when the roof must be looked up."""
+    if stadium in FIXED_DOME:
+        return 'open' if year in OUTDOOR_TB_YEARS else 'closed'
+    if stadium in RETRACTABLE:
+        return 'check'
+    return 'open'                                          # no roof at all
+
+
+def roof_from_condition(condition):
+    c = (condition or '').lower()
+    if not c:
+        return None
+    if 'roof closed' in c or c == 'dome':
+        return 'closed'
+    return 'open'
+
+
+def condition_from_feed(game_pk):
+    """Fallback: per-game feed, used only when the schedule has no weather block."""
+    r = session.get(f"{BASE}/v1.1/game/{int(game_pk)}/feed/live", timeout=15)
+    r.raise_for_status()
+    return r.json().get("gameData", {}).get("weather", {}).get("condition")
+
+
+def get_home_games(team_id, start, end):
+    """{date: [(game_pk, weather_condition), ...]} for a team's home games in the range."""
+    r = session.get(f"{BASE}/v1/schedule", params={
+        "sportId": 1, "teamId": team_id,
+        "startDate": start, "endDate": end,
+        "hydrate": "weather",
+    }, timeout=20)
+    r.raise_for_status()
+    out = {}
+    for d in r.json().get("dates", []):
+        for g in d["games"]:
+            if g["teams"]["home"]["team"]["id"] != team_id:
+                continue
+            if g["status"]["detailedState"] in ("Postponed", "Cancelled"):
+                continue
+            out.setdefault(d["date"], []).append((g["gamePk"], g.get("weather", {}).get("condition")))
+    return out
+
+
+def add_game_info(games):
+    """Adds 'game_pk' and 'roof' ('open' / 'closed' / 'unknown') to the games frame."""
+    games = games.copy()
+    games["game_date"] = pd.to_datetime(games["game_date"]).dt.strftime("%Y-%m-%d")
+    pk_map, roof_map = {}, {}
+
+    for (stad, year), grp in games.groupby(["Stadium", "year"]):
+        rule = roof_rule(stad, year)
+        sched = get_home_games(TEAM_ID[stad], grp["game_date"].min(), grp["game_date"].max())
+
+        for d in grp["game_date"].unique():
+            matches = sched.get(d)
+            if not matches:
+                pk_map[(stad, d)] = None
+                roof_map[(stad, d)] = rule if rule != "check" else "unknown"
+                continue
+
+            pk, cond = matches[0]                      # first game if there was a doubleheader
+            pk_map[(stad, d)] = pk
+            if rule != "check":
+                roof_map[(stad, d)] = rule
+                continue
+
+            status = roof_from_condition(cond)
+            if status is None:                         # schedule had no weather: ask the game feed
+                try:
+                    status = roof_from_condition(condition_from_feed(pk))
+                except requests.RequestException:
+                    status = None
+            roof_map[(stad, d)] = status or "unknown"
+
+    keys = list(zip(games["Stadium"], games["game_date"]))
+    games["game_pk"] = pd.array([pk_map.get(k) for k in keys], dtype="Int64")
+    games["roof"] = [roof_map.get(k, "unknown") for k in keys]
+    return games
+
+games.to_csv('gametimes.csv',index=False)
+games['year'] = pd.to_datetime(games['game_date']).dt.year
+games = add_game_info(games)
+print(games["roof"].value_counts())
+print(games.head())
+games.to_csv('gametimes.csv',index=False)
 #%%
 import pandas as pd
 from statistics import mean

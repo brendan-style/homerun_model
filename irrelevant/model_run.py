@@ -483,9 +483,20 @@ driver.close()
 #del g,p,pi,a_team,h_team,driver,driver_path,opts,url,x,status,pitcher,last_name,initial,name_check,player,order
 
 #%% ratings for matchups
-
-
-
+lineups = lineups.reset_index(drop=True)
+lineups['team'] = 'zero'
+for i in range(len(lineups)):
+    status = lineups.status[i]
+    if status == 'away':
+        lineups.team[i] = lineups.away[i]
+    else:
+        lineups.team[i] = lineups.home[i]
+    
+lineups = lineups.merge(batters.rename(columns={'player_name':'name'}),on='name')
+lineups = lineups.merge(pitchers,on='pitcher')
+lineups = lineups.merge(result.rename(columns={'Over':'over',"Under":'under'}),on=['name','game_date'])
+lineups = lineups.drop(columns='position')
+lineups = lineups.rename(columns={'handedness':'stand'})
 from statistics import mean
 from scipy import stats
 from math import floor,ceil
@@ -680,7 +691,7 @@ driver.close()
 del games, opts, driver_path, driver, event,timer,url,link,tab,tab_html,df,q,i
 
 # fixing df and getting odd diffs
-all_odds = all_odds[['Bet Name','MGM','FD','DK','CZR','BR','BB','TSB','FL','CS']].reset_index()
+all_odds = all_odds[['Bet Name','MGM','FD','DK','CZR','BR','BB','TSB','FL','CS',]].reset_index()
 split_df = all_odds['Bet Name'].str.split(' ', expand=True)
 try: split_df.columns = ['0', '1', '2','3','4','5']
 except ValueError:split_df.columns = ['0', '1', '2','3','4']
@@ -743,18 +754,15 @@ result['name'] = result['player'].apply(unidecode).str.replace(' Jr.', '', regex
 result = result.drop(columns='player')
 
 """
-split_df = split_df.fillna(-100000)
-split_df = split_df[['player','bet','MGM','FD','DK','CZR','BR','BB','TSB','FL','CS']]
-melted = split_df.melt(id_vars=['player', 'bet'], value_vars=['MGM','FD','DK','CZR','BR','BB','TSB','FL','CS'], var_name='book', value_name='odds')
 max_odds = melted.groupby(['player', 'bet'])['odds'].max().reset_index()
 
 max_books = melted.loc[melted.groupby(['player', 'bet'])['odds'].idxmax()][['player', 'bet', 'book']].rename(columns={'book': 'best_book'})
 
-result = max_odds.pivot(index='player', columns='bet', values='odds').reset_index()
+result = max_odds.pivot(index=['player'], columns='bet', values='odds').reset_index()
 book_result = max_books.pivot(index='player', columns='bet', values='best_book').reset_index()
 book_result = book_result.rename(columns={'Over': 'over_book', 'Under': 'under_book'})
 result = result.merge(book_result, on='player')
-result = result.drop_duplicates(subset='player',keep='first')
+result = result.drop_duplicates(subset=['player'],keep='first')
 result['name'] = result['player'].apply(unidecode).str.replace(' Jr.', '', regex=True, case=False)
 result = result.drop(columns='player')
 

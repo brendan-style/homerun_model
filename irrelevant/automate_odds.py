@@ -105,17 +105,17 @@ lineups['first_pitch_dt'] = pd.to_datetime(
 ).apply(lambda t: t.replace(year=now.year, month=now.month, day=now.day))
 lineups['hours_before'] = (
     (lineups['first_pitch_dt'] - now).dt.total_seconds() / 3600
-).round(1).astype(float)
+).round(2).astype(float)
 lineups = lineups.drop(columns=['first_pitch','first_pitch_dt'])
 lineups['name'] = lineups['name'].apply(unidecode).str.replace(' Jr.', '', regex=True, case=False)
 lineups['pitcher'] = lineups['pitcher'].apply(unidecode).str.replace(' Jr.', '', regex=True, case=False)
-lineups = lineups.query('hours_before >= 0 and hours_before <= 3').reset_index(drop=True)
+lineups = lineups.query('hours_before >= 0.01 and hours_before <= 2.5').reset_index(drop=True)
 lineups['time'] = datetime.today()
 driver.quit()
 time.sleep(5)
 
 # odds
-games = int(len(lineups.query('lineup_spot == 1 and hours_before <= 3'))/2)#and hours_before <= 3
+games = int(len(lineups.query('lineup_spot == 1 and hours_before <= 2.5'))/2)#and hours_before <= 3
 #games = 1
 opts = FirefoxOptions()
 opts.add_argument("--width=1350")
@@ -127,9 +127,9 @@ url = "https://crazyninjaodds.com/site/browse/games.aspx"
 driver.get(url)
 time.sleep(3)
 driver.find_element(By.CSS_SELECTOR,'#ContentPlaceHolderMain_ContentPlaceHolderRight_WebUserControl_FilterSport_DropDownListSport > option:nth-child(2)').click()
-driver.find_element(By.CSS_SELECTOR,'#ContentPlaceHolderMain_ContentPlaceHolderRight_WebUserControl_FilterLeague_DropDownListLeague > option:nth-child(4)').click()
+driver.find_element(By.CSS_SELECTOR,'#ContentPlaceHolderMain_ContentPlaceHolderRight_WebUserControl_FilterLeague_DropDownListLeague > option:nth-child(7)').click()
 timer = driver.find_element(By.CSS_SELECTOR,'#ContentPlaceHolderMain_ContentPlaceHolderRight_WebUserControl_FilterMaximumDateHours_TextBoxMaximumDateHours')
-timer.send_keys(12)
+timer.send_keys(3)
 driver.find_element(By.CSS_SELECTOR,'#ContentPlaceHolderMain_ContentPlaceHolderRight_ButtonUpdate').click()
 all_odds = pd.DataFrame()
 for i in range(1,games+1):
